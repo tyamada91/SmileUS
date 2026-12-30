@@ -1,0 +1,4 @@
+# 設定ファイルは Web から直接読めないようにする。
+<FilesMatch "^(config\.php|config\.example\.php)$">
+    Require all denied
+</FilesMatch>

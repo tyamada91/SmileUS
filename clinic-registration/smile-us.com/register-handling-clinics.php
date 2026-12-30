@@ -1,0 +1,358 @@
+<?php
+/**
+ * smile-us.com で実行する取り扱い歯科医院の自動登録バッチ。
+ *
+ * smileus_jet から対象顧客を抽出し、HTTPS で smile-concepts.net の
+ * register-dentist.php へ送る。リモートが成功を返したユーザーだけ
+ * users.sc_regist を 1 にする。
+ *
+ * 実行例:
+ *   php register-handling-clinics.php
+ *   php register-handling-clinics.php --dry-run
+ *
+ * この環境には smileus_jet が無い。スキーマは config.example.php の仮定を見ること。
+ */
+
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    fwrite(STDERR, "このスクリプトは CLI からのみ実行できます。\n");
+    exit(1);
+}
+
+$dryRun = in_array('--dry-run', $argv, true);
+$configPath = __DIR__ . '/config.php';
+if (!is_readable($configPath)) {
+    fwrite(STDERR, "config.php がありません。config.example.php をコピーして値を入れてください。\n");
+    exit(1);
+}
+
+/** @var array $config */
+$config = require $configPath;
+smileus_assert_config($config);
+
+$candidates = smileus_fetch_candidates($config);
+fwrite(STDOUT, sprintf("対象件数: %d\n", count($candidates)));
+
+if ($dryRun) {
+    foreach ($candidates as $row) {
+        fwrite(STDOUT, sprintf(
+            "[dry-run] user_id=%s clinic=%s\n",
+            $row['user_id'],
+            $row['clinic_name']
+        ));
+    }
+    exit(0);
+}
+
+$ok = 0;
+$failed = 0;
+foreach ($candidates as $row) {
+    $userId = $row['user_id'];
+    $clinicName = trim((string) $row['clinic_name']);
+    $address = trim((string) $row['address']);
+    $phone = trim((string) $row['phone']);
+    $zip = isset($row['zip']) ? trim((string) $row['zip']) : '';
+
+    if ($clinicName === '' || $address === '' || $phone === '') {
+        fwrite(STDERR, sprintf("skip user_id=%s: 医院名・住所・電話のいずれかが空です\n", $userId));
+        $failed++;
+        continue;
+    }
+
+    $result = smileus_register_remote($config, [
+        'source_user_id' => $userId,
+        'clinic_name' => $clinicName,
+        'address' => $address,
+        'phone' => $phone,
+        'zip' => $zip,
+    ]);
+
+    if (!$result['ok']) {
+        fwrite(STDERR, sprintf(
+            "fail user_id=%s: %s\n",
+            $userId,
+            $result['error']
+        ));
+        $failed++;
+        continue;
+    }
+
+    // リモート成功後にだけ sc_regist を更新する。
+    if (!smileus_mark_registered($config, $userId)) {
+        fwrite(STDERR, sprintf(
+            "warn user_id=%s: リモート登録は成功したが sc_regist の更新に失敗しました\n",
+            $userId
+        ));
+        $failed++;
+        continue;
+    }
+
+    fwrite(STDOUT, sprintf(
+        "ok user_id=%s post_id=%s created=%s\n",
+        $userId,
+        $result['post_id'] ?? '',
+        !empty($result['created']) ? '1' : '0'
+    ));
+    $ok++;
+}
+
+fwrite(STDOUT, sprintf("完了: success=%d failed=%d\n", $ok, $failed));
+exit($failed > 0 ? 2 : 0);
+
+/**
+ * 設定の必須項目とプレースホルダ残りを検査する。
+ */
+function smileus_assert_config(array $config): void
+{
+    $required = [
+        ['db', 'host'],
+        ['db', 'name'],
+        ['db', 'user'],
+        ['db', 'pass'],
+        ['endpoint_url'],
+        ['shared_secret'],
+    ];
+    foreach ($required as $path) {
+        $value = $config;
+        foreach ($path as $key) {
+            if (!is_array($value) || !array_key_exists($key, $value)) {
+                fwrite(STDERR, '設定不足: ' . implode('.', $path) . "\n");
+                exit(1);
+            }
+            $value = $value[$key];
+        }
+        if (!is_string($value) && !is_numeric($value)) {
+            fwrite(STDERR, '設定が不正: ' . implode('.', $path) . "\n");
+            exit(1);
+        }
+        smileus_reject_placeholder((string) $value, implode('.', $path));
+    }
+
+    $endpoint = (string) $config['endpoint_url'];
+    if (!preg_match('#^https://#i', $endpoint)) {
+        fwrite(STDERR, "endpoint_url は https:// で始まる必要があります。\n");
+        exit(1);
+    }
+
+    if (empty($config['schema']) || !is_array($config['schema'])) {
+        fwrite(STDERR, "schema 設定がありません。\n");
+        exit(1);
+    }
+
+    $optionalEmpty = ['users_zip_column'];
+    foreach ($config['schema'] as $key => $value) {
+        if (in_array($key, $optionalEmpty, true) && $value === '') {
+            continue;
+        }
+        if (!is_string($value) || $value === '') {
+            fwrite(STDERR, "schema.$key が空です。\n");
+            exit(1);
+        }
+        smileus_reject_placeholder($value, 'schema.' . $key);
+        smileus_assert_ident($value, 'schema.' . $key);
+    }
+
+    if (empty($config['key_items']) || !is_array($config['key_items'])) {
+        fwrite(STDERR, "key_items がありません。\n");
+        exit(1);
+    }
+    $months = (int) ($config['lookback_months'] ?? 0);
+    if ($months < 1) {
+        fwrite(STDERR, "lookback_months は 1 以上にしてください。\n");
+        exit(1);
+    }
+}
+
+function smileus_reject_placeholder(string $value, string $label): void
+{
+    if ($value === '' || str_starts_with($value, 'CHANGE_ME') || str_starts_with($value, 'UNKNOWN_')) {
+        fwrite(STDERR, "$label が未設定のプレースホルダです。config.php を実値へ更新してください。\n");
+        exit(1);
+    }
+}
+
+function smileus_assert_ident(string $value, string $label): void
+{
+    if (!preg_match('/^[A-Za-z0-9_]+$/', $value)) {
+        fwrite(STDERR, "$label は英数字とアンダースコアだけにしてください。\n");
+        exit(1);
+    }
+}
+
+function smileus_quote_ident(string $ident): string
+{
+    smileus_assert_ident($ident, $ident);
+    return '`' . $ident . '`';
+}
+
+function smileus_db(array $config): mysqli
+{
+    mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+    $db = $config['db'];
+    $mysqli = new mysqli(
+        (string) $db['host'],
+        (string) $db['user'],
+        (string) $db['pass'],
+        (string) $db['name'],
+        (int) ($db['port'] ?? 3306)
+    );
+    $mysqli->set_charset((string) ($db['charset'] ?? 'utf8mb4'));
+    return $mysqli;
+}
+
+/**
+ * 対象顧客を取得する。
+ *
+ * 過去3か月の判定は仮定した注文日時列に対して
+ * `>= DATE_SUB(NOW(), INTERVAL N MONTH)` を使う。
+ *
+ * @return list<array{user_id:mixed,clinic_name:mixed,address:mixed,phone:mixed,zip?:mixed}>
+ */
+function smileus_fetch_candidates(array $config): array
+{
+    $s = $config['schema'];
+    $users = smileus_quote_ident($s['users_table']);
+    $usersId = smileus_quote_ident($s['users_id_column']);
+    $scRegist = smileus_quote_ident($s['users_sc_regist_column']);
+    $clinic = smileus_quote_ident($s['users_clinic_name_column']);
+    $address = smileus_quote_ident($s['users_address_column']);
+    $phone = smileus_quote_ident($s['users_phone_column']);
+    $item = smileus_quote_ident($s['item_table']);
+    $itemId = smileus_quote_ident($s['item_id_column']);
+    $keyItem = smileus_quote_ident($s['item_key_item_column']);
+    $orders = smileus_quote_ident($s['orders_table']);
+    $ordersId = smileus_quote_ident($s['orders_id_column']);
+    $ordersUser = smileus_quote_ident($s['orders_user_id_column']);
+    $ordersDate = smileus_quote_ident($s['orders_date_column']);
+    $orderItems = smileus_quote_ident($s['order_items_table']);
+    $oiOrder = smileus_quote_ident($s['order_items_order_id_column']);
+    $oiItem = smileus_quote_ident($s['order_items_item_id_column']);
+
+    $zipSelect = '';
+    if (!empty($s['users_zip_column'])) {
+        $zipSelect = ', u.' . smileus_quote_ident($s['users_zip_column']) . ' AS zip';
+    }
+
+    $placeholders = implode(',', array_fill(0, count($config['key_items']), '?'));
+    $months = (int) $config['lookback_months'];
+
+    $sql = "SELECT DISTINCT
+                u.$usersId AS user_id,
+                u.$clinic AS clinic_name,
+                u.$address AS address,
+                u.$phone AS phone
+                $zipSelect
+            FROM $users u
+            INNER JOIN $orders o ON o.$ordersUser = u.$usersId
+            INNER JOIN $orderItems oi ON oi.$oiOrder = o.$ordersId
+            INNER JOIN $item i ON i.$itemId = oi.$oiItem
+            WHERE i.$keyItem IN ($placeholders)
+              AND o.$ordersDate >= DATE_SUB(NOW(), INTERVAL $months MONTH)
+              AND (u.$scRegist IS NULL OR u.$scRegist <> 1)";
+
+    $mysqli = smileus_db($config);
+    $stmt = $mysqli->prepare($sql);
+    $types = str_repeat('i', count($config['key_items']));
+    $values = array_map('intval', $config['key_items']);
+    $stmt->bind_param($types, ...$values);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    $rows = [];
+    while ($row = $result->fetch_assoc()) {
+        $rows[] = $row;
+    }
+    $stmt->close();
+    $mysqli->close();
+    return $rows;
+}
+
+/**
+ * HTTPS + TLS 検証付きで smile-concepts.net へ登録依頼する。
+ *
+ * @return array{ok:bool,error?:string,post_id?:mixed,created?:bool}
+ */
+function smileus_register_remote(array $config, array $payload): array
+{
+    $body = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($body === false) {
+        return ['ok' => false, 'error' => 'JSON エンコードに失敗しました'];
+    }
+
+    $timestamp = (string) time();
+    $signature = hash_hmac('sha256', $timestamp . "\n" . $body, (string) $config['shared_secret']);
+
+    $ch = curl_init((string) $config['endpoint_url']);
+    if ($ch === false) {
+        return ['ok' => false, 'error' => 'curl を初期化できません'];
+    }
+
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => $body,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => [
+            'Content-Type: application/json; charset=utf-8',
+            'X-SmileUS-Timestamp: ' . $timestamp,
+            'X-SmileUS-Signature: ' . $signature,
+        ],
+        CURLOPT_TIMEOUT => (int) ($config['http_timeout_seconds'] ?? 30),
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+        CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_FOLLOWLOCATION => false,
+    ]);
+
+    $raw = curl_exec($ch);
+    $errno = curl_errno($ch);
+    $error = curl_error($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($errno !== 0 || $raw === false) {
+        return ['ok' => false, 'error' => 'HTTPS 呼び出し失敗: ' . $error];
+    }
+
+    $decoded = json_decode((string) $raw, true);
+    if (!is_array($decoded)) {
+        return ['ok' => false, 'error' => "応答が JSON ではありません (HTTP $status)"];
+    }
+    if ($status < 200 || $status >= 300 || empty($decoded['ok'])) {
+        $message = isset($decoded['error']) ? (string) $decoded['error'] : "HTTP $status";
+        return ['ok' => false, 'error' => $message];
+    }
+
+    return [
+        'ok' => true,
+        'post_id' => $decoded['post_id'] ?? null,
+        'created' => !empty($decoded['created']),
+    ];
+}
+
+/**
+ * リモート成功後に users.sc_regist を 1 にする。
+ */
+function smileus_mark_registered(array $config, $userId): bool
+{
+    $s = $config['schema'];
+    $sql = 'UPDATE ' . smileus_quote_ident($s['users_table'])
+        . ' SET ' . smileus_quote_ident($s['users_sc_regist_column']) . ' = 1'
+        . ' WHERE ' . smileus_quote_ident($s['users_id_column']) . ' = ?'
+        . ' AND (' . smileus_quote_ident($s['users_sc_regist_column']) . ' IS NULL OR '
+        . smileus_quote_ident($s['users_sc_regist_column']) . ' <> 1)';
+
+    try {
+        $mysqli = smileus_db($config);
+        $stmt = $mysqli->prepare($sql);
+        $id = (string) $userId;
+        $stmt->bind_param('s', $id);
+        $stmt->execute();
+        $stmt->close();
+        $mysqli->close();
+        return true;
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'sc_regist 更新エラー: ' . $e->getMessage() . "\n");
+        return false;
+    }
+}
