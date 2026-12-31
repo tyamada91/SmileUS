@@ -92,7 +92,7 @@ if ($existingId !== null) {
 
 $postId = wp_insert_post([
     'post_type' => 'dentist',
-    'post_status' => 'publish',
+    'post_status' => 'draft',
     'post_title' => $clinicName,
     'post_content' => '',
     'post_excerpt' => '',
@@ -194,15 +194,16 @@ function smileconcepts_find_existing_dentist(string $clinicName, string $address
     $wantAddress = smileconcepts_normalize_text($address);
     $wantPhone = smileconcepts_normalize_phone($phone);
 
-    $query = new WP_Query([
-        'post_type' => 'dentist',
-        'post_status' => 'any',
-        'posts_per_page' => -1,
-        'fields' => 'ids',
-        'no_found_rows' => true,
-    ]);
+    // 未ログインのエンドポイントでも draft を既存扱いにする。
+    // 公開済み投稿は照合するだけで更新しない。
+    global $wpdb;
+    $postIds = $wpdb->get_col(
+        "SELECT ID FROM {$wpdb->posts}
+         WHERE post_type = 'dentist'
+           AND post_status NOT IN ('trash', 'auto-draft')"
+    );
 
-    foreach ($query->posts as $postId) {
+    foreach ($postIds as $postId) {
         $postId = (int) $postId;
         $existingName = smileconcepts_normalize_text((string) get_the_title($postId));
         $existingAddress = smileconcepts_normalize_text((string) get_post_meta($postId, 'address', true));

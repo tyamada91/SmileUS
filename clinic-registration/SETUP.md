@@ -69,6 +69,8 @@ orders.date_order >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)
 - smile-us.com と同じ `shared_secret`
 - `wp_load_path`（例: `/opt/bitnami/wordpress/wp-load.php`）
 
+smile-us.com の `config.php` では、通知用に `mail.from` と `mail.from_name` も入れる。`mail.to` は `info@smile-us.com`。
+
 DB のユーザー・パスワードは設定ファイルに書かない。エンドポイントが `wp-load.php` 経由で `wp-config.php` を読む。
 
 両サイトの `shared_secret` は同じ長いランダム文字列にする。
@@ -88,15 +90,20 @@ cron 例（毎日 3:15）:
 15 3 * * * /usr/bin/php /path/to/register-handling-clinics.php >> /var/log/smileus-clinic-registration.log 2>&1
 ```
 
-`--dry-run` は候補の `user_id` だけを出し、リモート登録も `sc_regist` 更新もしない。
+`--dry-run` は候補の `user_id` だけを出し、リモート登録も `sc_regist` 更新も `reservation_mailqueue` への書き込みもしない。
 
-本実行では、smile-concepts.net が `ok: true` を返したユーザーだけ `users.sc_regist = 1` にする。同じ医院名・電話、または同じ医院名・住所の `dentist` が既にあれば新規投稿せず成功扱いにする。
+本実行では、smile-concepts.net が `ok: true` を返したユーザーだけ `users.sc_regist = 1` にする。下書きの新規作成も成功に含む。同じ医院名・電話、または同じ医院名・住所の `dentist` が既にあれば、公開済みでも下書きでも新規投稿せず成功扱いにする。
+
+その実行で新規登録した医院があるときだけ、終了後に `reservation_mailqueue` へ1行 INSERT する。宛先は `info@smile-us.com`。本文には `users.key_user` を顧客番号として、医院名・住所・電話を書く。新規が0件ならメール行は作らない。PHP の `mail()` や外部 SMTP は使わない。
+
+リモート登録と `sc_regist` 更新が成功したあとで `reservation_mailqueue` の INSERT が失敗しても、`sc_regist` は戻さない。スクリプトは標準エラーに失敗を出し、終了コード 2 にする。
 
 ## WordPress 側の書き込み内容
 
 ダンプ確認結果に合わせる。
 
-- `wp_posts`: `post_type=dentist`, `post_status=publish`, タイトル=医院名, 本文・抜粋は空, コメント/ピンバック closed
+- 新規 `wp_posts`: `post_type=dentist`, `post_status=draft`, タイトル=医院名, 本文・抜粋は空, コメント/ピンバック closed
+- 既存の公開済み dentist は更新しない
 - ACF メタ: `zip`, `address`, `phone`, `email`, `url`, `googlemap` と、それぞれの `_` field key
 - 住所先頭の都道府県を `prefecture` タクソノミーへ付与。ショップ住所は `pref` を先頭に連結するので、既存 dentist と同じく住所先頭から判定できる
 - スラッグは WordPress の `sanitize_title` に任せる（最近の投稿は医院名の URL エンコード）

@@ -43,6 +43,7 @@ if ($dryRun) {
 
 $ok = 0;
 $failed = 0;
+$newlyRegistered = [];
 foreach ($candidates as $row) {
     $userId = $row['user_id'];
     $clinicName = trim((string) $row['clinic_name']);
@@ -91,10 +92,29 @@ foreach ($candidates as $row) {
         !empty($result['created']) ? '1' : '0'
     ));
     $ok++;
+
+    if (!empty($result['created'])) {
+        $newlyRegistered[] = [
+            'customer_number' => $userId,
+            'clinic_name' => $clinicName,
+            'address' => $address,
+            'phone' => $phone,
+        ];
+    }
 }
 
-fwrite(STDOUT, sprintf("完了: success=%d failed=%d\n", $ok, $failed));
-exit($failed > 0 ? 2 : 0);
+$mailFailed = false;
+if ($newlyRegistered === []) {
+    fwrite(STDOUT, "新規登録が無いため reservation_mailqueue へは書き込みません。\n");
+} elseif (!smileus_queue_registration_mail($config, $newlyRegistered)) {
+    $mailFailed = true;
+    fwrite(STDERR, "mailqueue 失敗: リモート登録と sc_regist は維持し、通知メール行の挿入だけ失敗しました。\n");
+} else {
+    fwrite(STDOUT, sprintf("mailqueue 登録: 新規 %d 件を info 宛に積みました。\n", count($newlyRegistered)));
+}
+
+fwrite(STDOUT, sprintf("完了: success=%d failed=%d mail_failed=%d\n", $ok, $failed, $mailFailed ? 1 : 0));
+exit(($failed > 0 || $mailFailed) ? 2 : 0);
 
 /**
  * 設定の必須項目とプレースホルダ残りを検査する。
@@ -108,6 +128,10 @@ function smileus_assert_config(array $config): void
         ['db', 'pass'],
         ['endpoint_url'],
         ['shared_secret'],
+        ['mail', 'to'],
+        ['mail', 'from'],
+        ['mail', 'from_name'],
+        ['mail', 'subject'],
     ];
     foreach ($required as $path) {
         $value = $config;
@@ -393,6 +417,76 @@ function smileus_mark_registered(array $config, $userId): bool
         return true;
     } catch (Throwable $e) {
         fwrite(STDERR, 'sc_regist 更新エラー: ' . $e->getMessage() . "\n");
+        return false;
+    }
+}
+
+/**
+ * その実行で新規登録した医院だけを reservation_mailqueue へ積む。
+ * 失敗しても sc_regist は戻さない。
+ *
+ * @param list<array{customer_number:mixed,clinic_name:string,address:string,phone:string}> $clinics
+ */
+function smileus_queue_registration_mail(array $config, array $clinics): bool
+{
+    $mail = $config['mail'];
+    $lines = ["新規に登録した取り扱い歯科医院です。", ''];
+    foreach ($clinics as $clinic) {
+        $lines[] = '顧客番号: ' . $clinic['customer_number'];
+        $lines[] = '医院名: ' . $clinic['clinic_name'];
+        $lines[] = '住所: ' . $clinic['address'];
+        $lines[] = '電話: ' . $clinic['phone'];
+        $lines[] = '';
+    }
+    $body = implode("\n", $lines);
+
+    $sql = 'INSERT INTO `reservation_mailqueue` (
+                `subject`, `body`, `address_to`, `address_cc`, `address_bcc`,
+                `address_from`, `name_from`, `queued_timestamp`, `sent_timestamp`,
+                `address_reply`, `name_reply`,
+                `attachfile1`, `attachname1`, `attachfile2`, `attachname2`, `attachfile3`, `attachname3`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+
+    try {
+        $mysqli = smileus_db($config);
+        $stmt = $mysqli->prepare($sql);
+        $subject = (string) $mail['subject'];
+        $to = (string) $mail['to'];
+        $cc = '';
+        $bcc = '';
+        $from = (string) $mail['from'];
+        $fromName = (string) $mail['from_name'];
+        $queued = time();
+        $sent = 0;
+        $reply = (string) ($mail['reply'] ?? '');
+        $replyName = (string) ($mail['reply_name'] ?? '');
+        $empty = '';
+        $stmt->bind_param(
+            'sssssssiiisssssss',
+            $subject,
+            $body,
+            $to,
+            $cc,
+            $bcc,
+            $from,
+            $fromName,
+            $queued,
+            $sent,
+            $reply,
+            $replyName,
+            $empty,
+            $empty,
+            $empty,
+            $empty,
+            $empty,
+            $empty
+        );
+        $stmt->execute();
+        $stmt->close();
+        $mysqli->close();
+        return true;
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'reservation_mailqueue 挿入エラー: ' . $e->getMessage() . "\n");
         return false;
     }
 }

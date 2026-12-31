@@ -97,4 +97,19 @@ return [
 
     // リモート呼び出しのタイムアウト秒。
     'http_timeout_seconds' => 30,
+
+    /**
+     * 新規登録医院の通知。reservation_mailqueue へ INSERT する。
+     * PHP の mail() や外部 SMTP は使わない。
+     * ダンプ上、全列が NOT NULL で DEFAULT は無い。未送信は sent_timestamp = 0。
+     * address_from / name_from は運用値を入れる。
+     */
+    'mail' => [
+        'to' => 'info@smile-us.com',
+        'from' => 'CHANGE_ME_MAIL_FROM',
+        'from_name' => 'SmileUS',
+        'reply' => '',
+        'reply_name' => '',
+        'subject' => '取り扱い歯科医院の新規登録',
+    ],
 ];
