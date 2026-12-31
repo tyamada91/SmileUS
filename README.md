@@ -7,3 +7,6 @@
 - Apache
 - サーバー環境: AWS Lightsail
 
+## 取り扱い歯科医院の自動登録
+Smile Concepts サイトへの医院登録手順は [clinic-registration/SETUP.md](clinic-registration/SETUP.md) を参照。
+
