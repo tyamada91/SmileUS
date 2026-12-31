@@ -35,7 +35,7 @@ smile-us.com 側をドキュメントルートへ置く場合は、同梱の `.h
 | 住所 | `users.pref` + `users.address1` + `users.address2` + `users.address3` |
 | 電話 | `users.tel` |
 | 郵便番号 | `users.zip` |
-| 注文 | `orders.key_order`, `orders.code_user`, `orders.date_order` |
+| 注文 | `orders.key_order`, `orders.code_user`, `orders.date_order`, `orders.status_order`, `orders.test`, `orders.hidden` |
 | 注文明細 | `order_detail.code_order`, `order_detail.code_item` |
 | 商品 | `itemitem.key_item`（`item` 表は無い） |
 
@@ -55,13 +55,15 @@ order_detail.code_item = itemitem.key_item
 orders.date_order >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)
 ```
 
-抽出条件は次のとおり。
+抽出条件は次のとおり。テスト注文と非表示注文を除いたうえで、条件を満たす注文が1件以上あるユーザーだけ登録する。キャンセル注文も除外する方針だが、`status_order` のキャンセル値が未確定のため、現状の SQL ではまだ除外していない。
 
 - `itemitem.key_item` が 2952, 2953, 2954 のいずれか
 - `orders.date_order` が過去3か月以内
 - `users.sc_regist` が 1 以外
+- `orders.test <> 1`（ダンプ上の値は 0 または 1。列名から 1 をテスト注文とみなす）
+- `orders.hidden <> 1`（ダンプ上の値は 0 または 1。列名から 1 を非表示注文とみなす）
 
-`orders.status_order` / `orders.test` / `orders.hidden` では絞り込まない。ユーザー指定の条件に含まれていないため。
+`orders.status_order` は `int` で、ダンプ上の値は 0, 1, 2, 3, 5, 6, 7, 8, 9, 10。`status` 表は構造だけで行が無く、`status_order` にも COMMENT が無い。どのコードがキャンセルかは確定できないため、初期設定の `cancelled_status_values` は空で、`status_order` では除外しない。意味が分かったら `config.php` に値を入れる。
 
 ### smile-concepts.net (`config.php`)
 

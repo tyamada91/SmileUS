@@ -60,6 +60,9 @@ return [
         'orders_id_column' => 'key_order',
         'orders_user_id_column' => 'code_user',
         'orders_date_column' => 'date_order',
+        'orders_status_column' => 'status_order',
+        'orders_test_column' => 'test',
+        'orders_hidden_column' => 'hidden',
 
         'order_items_table' => 'order_detail',
         'order_items_order_id_column' => 'code_order',
@@ -71,6 +74,22 @@ return [
 
     // 過去何か月分か。ユーザー指定は 3。判定列は orders.date_order。
     'lookback_months' => 3,
+
+    /**
+     * テスト注文・非表示注文の除外。
+     * ダンプ上 orders.test / orders.hidden は 0 または 1 のみ。
+     * 列名と 0/1 の値から、1 をテスト / 非表示とみなす。
+     */
+    'exclude_test_value' => 1,
+    'exclude_hidden_value' => 1,
+
+    /**
+     * キャンセルとみなす orders.status_order の値。
+     * ダンプの status 表には行が無く、status_order にも COMMENT が無い。
+     * コードの意味が確定するまで空のままにし、status_order では除外しない。
+     * 確認後に例: [10] のように入れる。
+     */
+    'cancelled_status_values' => [],
 
     // smile-concepts.net の登録エンドポイント。https 以外は拒否する。
     'endpoint_url' => 'https://smile-concepts.net/register-dentist.php',

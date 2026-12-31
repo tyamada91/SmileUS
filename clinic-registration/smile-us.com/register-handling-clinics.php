@@ -158,6 +158,24 @@ function smileus_assert_config(array $config): void
         fwrite(STDERR, "lookback_months は 1 以上にしてください。\n");
         exit(1);
     }
+
+    foreach (['exclude_test_value', 'exclude_hidden_value'] as $flagKey) {
+        if (!array_key_exists($flagKey, $config) || !is_numeric($config[$flagKey])) {
+            fwrite(STDERR, "$flagKey が不正です。\n");
+            exit(1);
+        }
+    }
+
+    if (!isset($config['cancelled_status_values']) || !is_array($config['cancelled_status_values'])) {
+        fwrite(STDERR, "cancelled_status_values は配列にしてください。\n");
+        exit(1);
+    }
+    foreach ($config['cancelled_status_values'] as $statusValue) {
+        if (!is_numeric($statusValue)) {
+            fwrite(STDERR, "cancelled_status_values は数値だけにしてください。\n");
+            exit(1);
+        }
+    }
 }
 
 function smileus_reject_placeholder(string $value, string $label): void
@@ -221,6 +239,9 @@ function smileus_fetch_candidates(array $config): array
     $ordersId = smileus_quote_ident($s['orders_id_column']);
     $ordersUser = smileus_quote_ident($s['orders_user_id_column']);
     $ordersDate = smileus_quote_ident($s['orders_date_column']);
+    $ordersStatus = smileus_quote_ident($s['orders_status_column']);
+    $ordersTest = smileus_quote_ident($s['orders_test_column']);
+    $ordersHidden = smileus_quote_ident($s['orders_hidden_column']);
     $orderItems = smileus_quote_ident($s['order_items_table']);
     $oiOrder = smileus_quote_ident($s['order_items_order_id_column']);
     $oiItem = smileus_quote_ident($s['order_items_item_id_column']);
@@ -241,8 +262,18 @@ function smileus_fetch_candidates(array $config): array
 
     $placeholders = implode(',', array_fill(0, count($config['key_items']), '?'));
     $months = (int) $config['lookback_months'];
+    $excludeTest = (int) $config['exclude_test_value'];
+    $excludeHidden = (int) $config['exclude_hidden_value'];
+
+    $cancelSql = '';
+    $cancelValues = array_map('intval', $config['cancelled_status_values']);
+    if ($cancelValues !== []) {
+        $cancelPlaceholders = implode(',', array_fill(0, count($cancelValues), '?'));
+        $cancelSql = " AND o.$ordersStatus NOT IN ($cancelPlaceholders)";
+    }
 
     // order_detail.code_item は varchar。対象商品では itemitem.key_item が文字で入る。
+    // テスト注文と非表示注文は除外する。キャンセル status は設定があるときだけ除外する。
     $sql = "SELECT DISTINCT
                 u.$usersId AS user_id,
                 u.$clinic AS clinic_name,
@@ -255,12 +286,15 @@ function smileus_fetch_candidates(array $config): array
             INNER JOIN $item i ON i.$keyItem = CAST(oi.$oiItem AS UNSIGNED)
             WHERE i.$keyItem IN ($placeholders)
               AND o.$ordersDate >= DATE_SUB(CURDATE(), INTERVAL $months MONTH)
+              AND o.$ordersTest <> $excludeTest
+              AND o.$ordersHidden <> $excludeHidden
+              $cancelSql
               AND (u.$scRegist IS NULL OR u.$scRegist <> 1)";
 
     $mysqli = smileus_db($config);
     $stmt = $mysqli->prepare($sql);
-    $types = str_repeat('i', count($config['key_items']));
-    $values = array_map('intval', $config['key_items']);
+    $types = str_repeat('i', count($config['key_items']) + count($cancelValues));
+    $values = array_merge(array_map('intval', $config['key_items']), $cancelValues);
     $stmt->bind_param($types, ...$values);
     $stmt->execute();
     $result = $stmt->get_result();
