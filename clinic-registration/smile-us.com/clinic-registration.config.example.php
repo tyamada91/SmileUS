@@ -3,9 +3,11 @@
  * smile-us.com 側の設定例。
  *
  * 使い方:
- *   1. このファイルを同じディレクトリの config.php にコピーする
+ *   1. このファイルを同じディレクトリの clinic-registration.config.php にコピーする
  *   2. CHANGE_ME の接続情報と共有秘密を実値へ置き換える
- *   3. config.php は Git に含めない（.gitignore 済み）
+ *   3. clinic-registration.config.php は Git に含めない（.gitignore 済み）
+ *
+ * smile-us.com には既存の config.php があるため、この登録処理は別名を使う。
  *
  * 下の schema は smileus_jet ダンプで確認した実名。
  * ユーザー発言の item.key_item は、実テーブルでは itemitem.key_item。

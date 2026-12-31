@@ -10,7 +10,7 @@
  *   php register-handling-clinics.php
  *   php register-handling-clinics.php --dry-run
  *
- * スキーマは smileus_jet ダンプで確認済み。詳細は config.example.php を見ること。
+ * スキーマは smileus_jet ダンプで確認済み。詳細は clinic-registration.config.example.php を見ること。
  */
 
 declare(strict_types=1);
@@ -21,9 +21,9 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $dryRun = in_array('--dry-run', $argv, true);
-$configPath = __DIR__ . '/config.php';
+$configPath = __DIR__ . '/clinic-registration.config.php';
 if (!is_readable($configPath)) {
-    fwrite(STDERR, "config.php がありません。config.example.php をコピーして値を入れてください。\n");
+    fwrite(STDERR, "clinic-registration.config.php がありません。clinic-registration.config.example.php をコピーして値を入れてください。\n");
     exit(1);
 }
 
@@ -205,7 +205,7 @@ function smileus_assert_config(array $config): void
 function smileus_reject_placeholder(string $value, string $label): void
 {
     if ($value === '' || str_starts_with($value, 'CHANGE_ME') || str_starts_with($value, 'UNKNOWN_')) {
-        fwrite(STDERR, "$label が未設定のプレースホルダです。config.php を実値へ更新してください。\n");
+        fwrite(STDERR, "$label が未設定のプレースホルダです。clinic-registration.config.php を実値へ更新してください。\n");
         exit(1);
     }
 }

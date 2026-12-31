@@ -1,5 +1,6 @@
 # 設定ファイルと本体を Web から直接読めないようにする。
 # CLI / cron 実行を想定している。
-<FilesMatch "^(config\.php|config\.example\.php|register-handling-clinics\.php)$">
+# smile-us.com の既存 config.php とは別名にしている。
+<FilesMatch "^(clinic-registration\.config\.php|clinic-registration\.config\.example\.php|register-handling-clinics\.php)$">
     Require all denied
 </FilesMatch>

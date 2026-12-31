@@ -2,14 +2,14 @@
 
 smile-us.com の購入履歴から対象医院を拾い、smile-concepts.net の WordPress に `dentist` として登録する。
 
-ショップ側のテーブル名・列名は `smileus_jet` ダンプで確認済み。接続パスワードと共有秘密だけを `config.php` に入れる。
+ショップ側のテーブル名・列名は `smileus_jet` ダンプで確認済み。接続パスワードと共有秘密だけを設定ファイルに入れる。smile-us.com には既存の `config.php` があるため、登録バッチは `clinic-registration.config.php` を使う。
 
 ## 配置
 
 | ファイル | 配置先 |
 | --- | --- |
 | `clinic-registration/smile-us.com/register-handling-clinics.php` | smile-us.com。Web 公開ディレクトリの外が望ましい。CLI / cron で実行する |
-| `clinic-registration/smile-us.com/config.php` | 上と同じディレクトリ。`config.example.php` をコピーして作る。Git に含めない |
+| `clinic-registration/smile-us.com/clinic-registration.config.php` | 上と同じディレクトリ。`clinic-registration.config.example.php` をコピーして作る。Git に含めない |
 | `clinic-registration/smile-concepts.net/register-dentist.php` | smile-concepts.net の HTTPS で到達できる場所。例: WordPress ルートの `register-dentist.php` |
 | `clinic-registration/smile-concepts.net/config.php` | 上と同じディレクトリ。Git に含めない |
 
@@ -17,13 +17,13 @@ smile-us.com 側をドキュメントルートへ置く場合は、同梱の `.h
 
 ## 必要な設定
 
-### smile-us.com (`config.php`)
+### smile-us.com (`clinic-registration.config.php`)
 
 - `smileus_jet` の接続情報
 - `https://smile-concepts.net/...` のエンドポイント URL
 - 共有秘密 `shared_secret`
 
-`config.example.php` の schema は確認済みの実名なので、通常はそのまま使う。
+`clinic-registration.config.example.php` の schema は確認済みの実名なので、通常はそのまま使う。
 
 確認した名前:
 
@@ -69,7 +69,7 @@ orders.date_order >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)
 - smile-us.com と同じ `shared_secret`
 - `wp_load_path`（例: `/opt/bitnami/wordpress/wp-load.php`）
 
-smile-us.com の `config.php` では、通知用に `mail.from` と `mail.from_name` も入れる。`mail.to` は `info@smile-us.com`。
+smile-us.com の `clinic-registration.config.php` では、通知用に `mail.from` と `mail.from_name` も入れる。`mail.to` は `info@smile-us.com`。
 
 DB のユーザー・パスワードは設定ファイルに書かない。エンドポイントが `wp-load.php` 経由で `wp-config.php` を読む。
 

@@ -1,5 +1,5 @@
 # 実設定（秘密情報を含む）。example だけをコミットする。
-clinic-registration/smile-us.com/config.php
+clinic-registration/smile-us.com/clinic-registration.config.php
 clinic-registration/smile-concepts.net/config.php
 
 # ダンプや認証情報を誤って置いた場合
