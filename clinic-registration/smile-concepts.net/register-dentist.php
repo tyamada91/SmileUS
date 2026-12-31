@@ -280,4 +280,15 @@ function smileconcepts_assign_prefecture(int $postId, string $address): void
             return;
         }
     }
+
+    // 住所先頭に無い場合でも、本文中の都道府県名が1つだけならそれを使う。
+    $found = [];
+    foreach ($prefectures as $prefecture) {
+        if (str_contains($address, $prefecture)) {
+            $found[] = $prefecture;
+        }
+    }
+    if (count($found) === 1) {
+        wp_set_object_terms($postId, $found[0], 'prefecture', false);
+    }
 }

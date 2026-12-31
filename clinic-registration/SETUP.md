@@ -2,7 +2,7 @@
 
 smile-us.com の購入履歴から対象医院を拾い、smile-concepts.net の WordPress に `dentist` として登録する。
 
-このリポジトリ作業時点では smileus_jet のダンプも本番認証情報も無い。ショップ側スキーマは未確認であり、`config.example.php` の `UNKNOWN_` を実スキーマ確認後に置き換えること。
+ショップ側のテーブル名・列名は `smileus_jet` ダンプで確認済み。接続パスワードと共有秘密だけを `config.php` に入れる。
 
 ## 配置
 
@@ -20,17 +20,48 @@ smile-us.com 側をドキュメントルートへ置く場合は、同梱の `.h
 ### smile-us.com (`config.php`)
 
 - `smileus_jet` の接続情報
-- 注文履歴のテーブル名・列名（ダンプが無いためプレースホルダ）
 - `https://smile-concepts.net/...` のエンドポイント URL
 - 共有秘密 `shared_secret`
 
-医院名・住所・電話番号の列、注文表、注文明細表、結合キー、注文日時列は未確認。`item.key_item` と `users.sc_regist` だけがユーザー指定の確定情報。
+`config.example.php` の schema は確認済みの実名なので、通常はそのまま使う。
 
-過去3か月の判定は、仮定した注文日時列に対して次を使う。
+確認した名前:
+
+| 用途 | 実名 |
+| --- | --- |
+| 顧客 | `users.key_user` |
+| 未登録判定 | `users.sc_regist`（1 以外） |
+| 医院名 | `users.company` |
+| 住所 | `users.pref` + `users.address1` + `users.address2` + `users.address3` |
+| 電話 | `users.tel` |
+| 郵便番号 | `users.zip` |
+| 注文 | `orders.key_order`, `orders.code_user`, `orders.date_order` |
+| 注文明細 | `order_detail.code_order`, `order_detail.code_item` |
+| 商品 | `itemitem.key_item`（`item` 表は無い） |
+
+結合:
+
+```text
+users.key_user = orders.code_user
+orders.key_order = order_detail.code_order
+order_detail.code_item = itemitem.key_item
+```
+
+`order_detail.code_item` は varchar で、対象商品では `2952` のように `key_item` が入る。`itemitem.code_item`（`SC16` など）では結合しない。
+
+過去3か月の判定:
 
 ```sql
-注文日時列 >= DATE_SUB(NOW(), INTERVAL 3 MONTH)
+orders.date_order >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)
 ```
+
+抽出条件は次のとおり。
+
+- `itemitem.key_item` が 2952, 2953, 2954 のいずれか
+- `orders.date_order` が過去3か月以内
+- `users.sc_regist` が 1 以外
+
+`orders.status_order` / `orders.test` / `orders.hidden` では絞り込まない。ユーザー指定の条件に含まれていないため。
 
 ### smile-concepts.net (`config.php`)
 
@@ -39,7 +70,7 @@ smile-us.com 側をドキュメントルートへ置く場合は、同梱の `.h
 
 DB のユーザー・パスワードは設定ファイルに書かない。エンドポイントが `wp-load.php` 経由で `wp-config.php` を読む。
 
-両サイトの `shared_secret` は同じ長いランダム文字列にする。環境変数ではなく各サーバーの `config.php` に置く。
+両サイトの `shared_secret` は同じ長いランダム文字列にする。
 
 ## 実行
 
@@ -56,7 +87,7 @@ cron 例（毎日 3:15）:
 15 3 * * * /usr/bin/php /path/to/register-handling-clinics.php >> /var/log/smileus-clinic-registration.log 2>&1
 ```
 
-`--dry-run` は候補一覧だけを出し、リモート登録も `sc_regist` 更新もしない。
+`--dry-run` は候補の `user_id` だけを出し、リモート登録も `sc_regist` 更新もしない。
 
 本実行では、smile-concepts.net が `ok: true` を返したユーザーだけ `users.sc_regist = 1` にする。同じ医院名・電話、または同じ医院名・住所の `dentist` が既にあれば新規投稿せず成功扱いにする。
 
@@ -66,7 +97,7 @@ cron 例（毎日 3:15）:
 
 - `wp_posts`: `post_type=dentist`, `post_status=publish`, タイトル=医院名, 本文・抜粋は空, コメント/ピンバック closed
 - ACF メタ: `zip`, `address`, `phone`, `email`, `url`, `googlemap` と、それぞれの `_` field key
-- 住所先頭の都道府県を `prefecture` タクソノミーへ付与
+- 住所先頭の都道府県を `prefecture` タクソノミーへ付与。ショップ住所は `pref` を先頭に連結するので、既存 dentist と同じく住所先頭から判定できる
 - スラッグは WordPress の `sanitize_title` に任せる（最近の投稿は医院名の URL エンコード）
 
-郵便番号列がショップ側に無い場合、住所から `NNN-NNNN` を拾えなければ `zip` は空になる。緯度経度のジオコーディングは行わないため、`googlemap` は住所のみ。
+緯度経度のジオコーディングは行わないため、`googlemap` は住所のみ。`users.pref` が `海外` の場合、47 都道府県の term は付かない。

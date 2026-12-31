@@ -10,7 +10,7 @@
  *   php register-handling-clinics.php
  *   php register-handling-clinics.php --dry-run
  *
- * この環境には smileus_jet が無い。スキーマは config.example.php の仮定を見ること。
+ * スキーマは smileus_jet ダンプで確認済み。詳細は config.example.php を見ること。
  */
 
 declare(strict_types=1);
@@ -36,11 +36,7 @@ fwrite(STDOUT, sprintf("対象件数: %d\n", count($candidates)));
 
 if ($dryRun) {
     foreach ($candidates as $row) {
-        fwrite(STDOUT, sprintf(
-            "[dry-run] user_id=%s clinic=%s\n",
-            $row['user_id'],
-            $row['clinic_name']
-        ));
+        fwrite(STDOUT, sprintf("[dry-run] user_id=%s\n", $row['user_id']));
     }
     exit(0);
 }
@@ -140,7 +136,7 @@ function smileus_assert_config(array $config): void
         exit(1);
     }
 
-    $optionalEmpty = ['users_zip_column'];
+    $optionalEmpty = ['users_zip_column', 'users_address2_column', 'users_address3_column'];
     foreach ($config['schema'] as $key => $value) {
         if (in_array($key, $optionalEmpty, true) && $value === '') {
             continue;
@@ -204,8 +200,8 @@ function smileus_db(array $config): mysqli
 /**
  * 対象顧客を取得する。
  *
- * 過去3か月の判定は仮定した注文日時列に対して
- * `>= DATE_SUB(NOW(), INTERVAL N MONTH)` を使う。
+ * 過去3か月の判定は orders.date_order に対して
+ * `>= DATE_SUB(CURDATE(), INTERVAL N MONTH)` を使う。
  *
  * @return list<array{user_id:mixed,clinic_name:mixed,address:mixed,phone:mixed,zip?:mixed}>
  */
@@ -216,10 +212,10 @@ function smileus_fetch_candidates(array $config): array
     $usersId = smileus_quote_ident($s['users_id_column']);
     $scRegist = smileus_quote_ident($s['users_sc_regist_column']);
     $clinic = smileus_quote_ident($s['users_clinic_name_column']);
-    $address = smileus_quote_ident($s['users_address_column']);
+    $pref = smileus_quote_ident($s['users_pref_column']);
+    $address1 = smileus_quote_ident($s['users_address1_column']);
     $phone = smileus_quote_ident($s['users_phone_column']);
     $item = smileus_quote_ident($s['item_table']);
-    $itemId = smileus_quote_ident($s['item_id_column']);
     $keyItem = smileus_quote_ident($s['item_key_item_column']);
     $orders = smileus_quote_ident($s['orders_table']);
     $ordersId = smileus_quote_ident($s['orders_id_column']);
@@ -229,6 +225,15 @@ function smileus_fetch_candidates(array $config): array
     $oiOrder = smileus_quote_ident($s['order_items_order_id_column']);
     $oiItem = smileus_quote_ident($s['order_items_item_id_column']);
 
+    $addressParts = ["IFNULL(u.$pref, '')", "IFNULL(u.$address1, '')"];
+    foreach (['users_address2_column', 'users_address3_column'] as $optionalAddress) {
+        if (!empty($s[$optionalAddress])) {
+            $col = smileus_quote_ident($s[$optionalAddress]);
+            $addressParts[] = "IFNULL(u.$col, '')";
+        }
+    }
+    $addressExpr = 'TRIM(CONCAT(' . implode(', ', $addressParts) . '))';
+
     $zipSelect = '';
     if (!empty($s['users_zip_column'])) {
         $zipSelect = ', u.' . smileus_quote_ident($s['users_zip_column']) . ' AS zip';
@@ -237,18 +242,19 @@ function smileus_fetch_candidates(array $config): array
     $placeholders = implode(',', array_fill(0, count($config['key_items']), '?'));
     $months = (int) $config['lookback_months'];
 
+    // order_detail.code_item は varchar。対象商品では itemitem.key_item が文字で入る。
     $sql = "SELECT DISTINCT
                 u.$usersId AS user_id,
                 u.$clinic AS clinic_name,
-                u.$address AS address,
+                $addressExpr AS address,
                 u.$phone AS phone
                 $zipSelect
             FROM $users u
             INNER JOIN $orders o ON o.$ordersUser = u.$usersId
             INNER JOIN $orderItems oi ON oi.$oiOrder = o.$ordersId
-            INNER JOIN $item i ON i.$itemId = oi.$oiItem
+            INNER JOIN $item i ON i.$keyItem = CAST(oi.$oiItem AS UNSIGNED)
             WHERE i.$keyItem IN ($placeholders)
-              AND o.$ordersDate >= DATE_SUB(NOW(), INTERVAL $months MONTH)
+              AND o.$ordersDate >= DATE_SUB(CURDATE(), INTERVAL $months MONTH)
               AND (u.$scRegist IS NULL OR u.$scRegist <> 1)";
 
     $mysqli = smileus_db($config);
