@@ -273,7 +273,7 @@ function smileus_fetch_candidates(array $config): array
     }
 
     // order_detail.code_item は varchar。対象商品では itemitem.key_item が文字で入る。
-    // テスト注文と非表示注文は除外する。キャンセル status は設定があるときだけ除外する。
+    // テスト注文、非表示注文、キャンセル注文（status_order = 10）は除外する。
     $sql = "SELECT DISTINCT
                 u.$usersId AS user_id,
                 u.$clinic AS clinic_name,

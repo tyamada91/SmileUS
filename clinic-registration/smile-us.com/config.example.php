@@ -85,11 +85,9 @@ return [
 
     /**
      * キャンセルとみなす orders.status_order の値。
-     * ダンプの status 表には行が無く、status_order にも COMMENT が無い。
-     * コードの意味が確定するまで空のままにし、status_order では除外しない。
-     * 確認後に例: [10] のように入れる。
+     * ユーザー確認: status_order = 10 がキャンセル。
      */
-    'cancelled_status_values' => [],
+    'cancelled_status_values' => [10],
 
     // smile-concepts.net の登録エンドポイント。https 以外は拒否する。
     'endpoint_url' => 'https://smile-concepts.net/register-dentist.php',
